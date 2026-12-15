@@ -472,7 +472,7 @@ index 0000000000000000000000000000000000000000..2d7a95ab499734579639edf965d767ee
 +  });
 +  test('unknown outcome never replays', () async {
 +    wire.unknown = true;
-+    await send().then((_) => fail('unexpected success'), onError: (Object error) => expect(error, isA<StateError>()));
++    await expectLater(send(), throwsStateError);
 +    expect(wire.calls.where((c) => c.$1 == 'send'), hasLength(1));
 +  });
 +}
