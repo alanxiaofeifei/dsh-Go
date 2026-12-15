@@ -1,0 +1,478 @@
+diff --git a/app/lib/ui/bots/bot_live_approval.dart b/app/lib/ui/bots/bot_live_approval.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..28b990f7f959a174b2fc2f504d9432ad8e13fb90
+--- /dev/null
++++ b/app/lib/ui/bots/bot_live_approval.dart
+@@ -0,0 +1,128 @@
++import 'dart:convert';
++
++import 'package:dsh_client/dsh_client.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../../l10n/l10n.dart';
++import '../../state/bots_state.dart';
++import '../../state/hosts_state.dart';
++import '../theme/app_icons.dart';
++import 'install_card.dart';
++
++/// DS Bot can own an approval even when the DSH mux has no pending event.
++/// Do not manufacture a mux answer, or promote a notice to an approval.
++class BotLiveApproval extends ConsumerStatefulWidget {
++  const BotLiveApproval({
++    super.key,
++    required this.api,
++    required this.origin,
++    required this.bot,
++    required this.approval,
++  });
++  final DsBotApi api;
++  final DsBotStatus origin;
++  final DsBot bot;
++  final DsBotApproval approval;
++  @override
++  ConsumerState<BotLiveApproval> createState() => _BotLiveApprovalState();
++}
++
++class _BotLiveApprovalState extends ConsumerState<BotLiveApproval> {
++  bool _busy = false;
++  bool _submitted = false;
++
++  bool _matches(DsBotApproval shown, DsBotApproval live) =>
++      live.belongsToChat(widget.bot) &&
++      shown.id == live.id &&
++      shown.sessionId == live.sessionId &&
++      shown.callId == live.callId &&
++      shown.tool == live.tool &&
++      shown.reason == live.reason &&
++      shown.at == live.at &&
++      jsonEncode(shown.detail) == jsonEncode(live.detail) &&
++      live.answerable;
++
++  bool _current(DsBotApproval shown) {
++    if (!mounted) return false;
++    final status = ref.read(dsBotProvider);
++    final hub = ref.read(dsBotProvider.notifier);
++    final boot = status.hello?.boot;
++    return status.ready &&
++        status.readOnly == null &&
++        identical(hub.api, widget.api) &&
++        status.host == widget.origin.host &&
++        ref.read(activeHostProvider) == status.host &&
++        boot == widget.origin.hello?.boot &&
++        (hub.observedFeedBoot == null || hub.observedFeedBoot == boot) &&
++        status.team?.bot(widget.bot.id)?.sessionId == widget.bot.sessionId &&
++        status.live.approvals.any((a) => _matches(shown, a));
++  }
++
++  Future<void> _review() async {
++    if (_busy || _submitted) return;
++    final shown = widget.approval;
++    final l10n = context.l10n;
++    final canAnswer = _current(shown) && shown.tool.isNotEmpty && (shown.reason.isNotEmpty || shown.detail.isNotEmpty);
++    setState(() => _busy = true);
++    try {
++      final choice = await showDialog<bool>(
++        context: context,
++        builder: (dialog) => AlertDialog(
++          title: Text('${widget.bot.name} · ${shown.tool}'),
++          content: SingleChildScrollView(
++            child: SelectableText(
++              [
++                shown.reason,
++                if (shown.detail.isNotEmpty) const JsonEncoder.withIndent('  ').convert(shown.detail),
++              ].join('\n\n'),
++            ),
++          ),
++          actions: [
++            TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonClose)),
++            if (canAnswer) ...[
++              OutlinedButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.botsDecline)),
++              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.botsAllowOnce)),
++            ],
++          ],
++        ),
++      );
++      if (choice == null || !canAnswer || !_current(shown)) return;
++      final latest = await widget.api.state();
++      if (!_current(shown)) return;
++      final bot = latest.team?.bot(widget.bot.id);
++      if (bot == null ||
++          latest.team?.readOnly != null ||
++          bot.sessionId != widget.bot.sessionId ||
++          !bot.ownsPart(shown.sessionId) ||
++          !latest.live.approvals.any((a) => _matches(shown, a))) {
++        await ref.read(dsBotProvider.notifier).refresh();
++        return;
++      }
++      _submitted = true;
++      await widget.api.answerApproval(shown.id, allow: choice);
++      if (mounted && identical(ref.read(dsBotProvider.notifier).api, widget.api)) {
++        await ref.read(dsBotProvider.notifier).refresh();
++      }
++    } catch (error) {
++      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(describeDsBotError(error))));
++    } finally {
++      if (mounted) setState(() => _busy = false);
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) => ListTile(
++    leading: const Icon(AppIcons.approval),
++    title: Text('${context.l10n.botsApprovalDetails} · ${widget.approval.tool}'),
++    subtitle: Text(widget.approval.reason, maxLines: 2, overflow: TextOverflow.ellipsis),
++    onTap: _busy || _submitted ? null : _review,
++    trailing: _busy
++        ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator())
++        : IconButton(
++            icon: const Icon(Icons.open_in_browser),
++            tooltip: 'Web',
++            onPressed: () => ref.read(dsBotWebOpenerProvider)(context, ref),
++          ),
++  );
++}
+diff --git a/app/lib/ui/shell/sessions_drawer.dart b/app/lib/ui/shell/sessions_drawer.dart
+index 00f0323db4ef71d411c6c5eeb17014bc24ecad34..5f6f7769bcfa012f7111bad0042b186a91bc5853 100644
+--- a/app/lib/ui/shell/sessions_drawer.dart
++++ b/app/lib/ui/shell/sessions_drawer.dart
+@@ -28,6 +28,8 @@ import '../../state/slim_mode_state.dart';
+ import '../../state/read_list_identity.dart';
+ import '../../state/workspaces_state.dart';
+ import '../bots/bots_page.dart' show BotsPage, UnreadBadge;
++import '../bots/bot_chat_page.dart' show BotChatPage;
++import '../bots/bot_avatar.dart' show BotAvatar;
+ import '../chat/media/media_format.dart' show chatTitleShown;
+ import '../companion/companion_drawer_row.dart';
+ import '../companion/companion_page.dart';
+@@ -505,9 +507,10 @@ class _SessionList extends ConsumerWidget {
+       }
+       return const _SkeletonList();
+     }
+-    // DS Bot's conversations (its Bots' chats, groups, members' sessions)
+-    // fold into one row that opens the Bot pages.
++    // Only link the owning Bot, never a raw part or hidden group session.
+     final botReady = ref.watch(dsBotProvider.select((s) => s.ready));
++    final roster = ref.watch(dsBotProvider.select((s) => s.team));
++    final visible = scope.bots.map((s) => s.sessionId).toSet();
+     final showBots = scope.bots.isNotEmpty || (workspace == null && botReady);
+     if (scope.sessions.isEmpty && !showBots && ref.watch(drawerViewProvider).folders.isEmpty) {
+       if (scope.readOnly) return _Centered(child: Text(readListStatusText(scope.status)));
+@@ -518,13 +521,39 @@ class _SessionList extends ConsumerWidget {
+       onNewChat: onClose,
+       readOnly: scope.readOnly,
+       leading: showBots
+-          ? DsBotDrawerRow(
+-              running: scope.bots.any((s) => s.running),
+-              onTap: () {
+-                Navigator.of(context).push(BotsPage.route());
+-                // Close once the page covers us, so "back" lands on the chat.
+-                Future<void>.delayed(AppMotion.slow, onClose);
+-              },
++          ? Column(
++              mainAxisSize: MainAxisSize.min,
++              children: [
++                DsBotDrawerRow(
++                  running: scope.bots.any((s) => s.running),
++                  onTap: () {
++                    Navigator.of(context).push(BotsPage.route());
++                    // Close once the page covers us, so "back" lands on the chat.
++                    Future<void>.delayed(AppMotion.slow, onClose);
++                  },
++                ),
++                if (botReady && !scope.readOnly && roster != null)
++                  for (final bot in roster.bots)
++                    if (workspace == null || visible.contains(bot.sessionId))
++                      ListTile(
++                        key: ValueKey(('bot-shortcut', bot.id)),
++                        dense: true,
++                        leading: BotAvatar(bot: bot, size: 28),
++                        title: Text(bot.name, maxLines: 1, overflow: TextOverflow.ellipsis),
++                        trailing: _BotAttention(bot: bot),
++                        onTap: () {
++                          final origin = ref.read(dsBotProvider);
++                          if (!origin.ready ||
++                              ref.read(readListIdentityProvider) != identity ||
++                              ref.read(selectedWorkspaceProvider) != workspace ||
++                              origin.team?.bot(bot.id)?.sessionId != bot.sessionId) {
++                            return;
++                          }
++                          Navigator.of(context).push(BotChatPage.route(bot.id));
++                          Future<void>.delayed(AppMotion.slow, onClose);
++                        },
++                      ),
++              ],
+             )
+           : null,
+       onOpen: (id) {
+@@ -683,6 +712,18 @@ class _SessionList extends ConsumerWidget {
+   }
+ }
+ 
++class _BotAttention extends ConsumerWidget {
++  const _BotAttention({required this.bot});
++  final DsBot bot;
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final pending = ref.watch(dsBotProvider.select((s) => s.live.approvals.any((a) => a.belongsToChat(bot))));
++    final unread = ref.watch(dsBotInboxProvider.select((i) => i.unreadOf(bot.id)));
++    if (pending) return Icon(AppIcons.approval, semanticLabel: context.l10n.botsEventApproval(bot.name));
++    return unread > 0 ? UnreadBadge(unread) : const SizedBox.shrink();
++  }
++}
++
+ /// DS Bot's conversations as one row above the list: the glyph on the 20
+ /// text line, 「DS Bot」, then a breathing dot while a Bot works and the
+ /// unread count. Opens the Bot pages.
+diff --git a/packages/dsh_client/lib/src/dsbot_api.dart b/packages/dsh_client/lib/src/dsbot_api.dart
+index 7532dedb875d9b328d66aca49df17944e74b4688..dfe54c96ea173ea4456c028f3b2cc02f9d17e19a 100644
+--- a/packages/dsh_client/lib/src/dsbot_api.dart
++++ b/packages/dsh_client/lib/src/dsbot_api.dart
+@@ -362,6 +362,7 @@ class DsBot {
+     this.imageRef,
+     this.model,
+     this.appliedModel,
++    this.appliedEffort,
+     this.effort,
+     String? sessionId,
+     this.parts = const [],
+@@ -387,6 +388,7 @@ class DsBot {
+       imageRef: asString(avatar['imageRef']) ?? (image == null ? null : 'inline:${image.hashCode}'),
+       model: asString(map['model']),
+       appliedModel: asString(map['appliedModel']),
++      appliedEffort: asString(map['appliedEffort']),
+       effort: asString(map['effort']),
+       sessionId: asString(map['sessionId']),
+       parts: asStringList(map['parts']),
+@@ -416,6 +418,7 @@ class DsBot {
+   /// `provider/model` the Bot runs on; null until the user picks one.
+   final String? model;
+   final String? appliedModel;
++  final String? appliedEffort;
+   final String? effort;
+ 
+   /// The current part of the Bot's own chat.
+@@ -433,6 +436,11 @@ class DsBot {
+ 
+   /// The model it runs on: picked, else the one it last ran on.
+   String? get modelRef => model ?? appliedModel;
++
++  bool ownsPart(String part) => part.isNotEmpty && (part == sessionId || part == id || parts.contains(part));
++
++  bool matchesModel(String ref, String? level) =>
++      model == ref && appliedModel == ref && effort == level && (level == null || appliedEffort == level);
+ }
+ 
+ /// A group chat.
+@@ -643,6 +651,9 @@ class DsBotApproval {
+     required this.id,
+     required this.sessionId,
+     required this.botId,
++    this.callId,
++    this.detail = const {},
++    this.taskId,
+     this.roomId,
+     this.tool = '',
+     this.reason = '',
+@@ -656,6 +667,9 @@ class DsBotApproval {
+       id: asString(map['id']) ?? '',
+       sessionId: asString(map['sessionId']) ?? '',
+       botId: asString(map['botId']) ?? '',
++      callId: asString(map['callId']),
++      detail: asMapOrEmpty(map['detail']),
++      taskId: asString(map['taskId']),
+       roomId: asString(map['roomId']),
+       tool: asString(map['tool']) ?? '',
+       reason: asString(map['reason']) ?? '',
+@@ -672,6 +686,12 @@ class DsBotApproval {
+   final String reason;
+   final DateTime? at;
+   final bool answerable;
++  final String? callId;
++  final JsonMap detail;
++  final String? taskId;
++
++  bool belongsToChat(DsBot bot) =>
++      id.isNotEmpty && roomId == null && taskId == null && botId == bot.id && bot.ownsPart(sessionId);
+ }
+ 
+ /// What changes without a new revision.
+@@ -716,6 +736,15 @@ class DsBotLive {
+   final int memoryReviews;
+ 
+   bool isWorking(String botId) => bots.containsKey(botId);
++
++  Iterable<DsBotApproval> chatApprovals(DsBot bot, Set<(String, String)> covered) sync* {
++    final seen = <String>{};
++    for (final a in approvals) {
++      if (!a.belongsToChat(bot) || !seen.add(a.id)) continue;
++      if (a.callId != null && covered.contains((a.sessionId, a.callId!))) continue;
++      yield a;
++    }
++  }
+ }
+ 
+ /// The team as `state` answers it.
+@@ -863,6 +892,7 @@ class DsBotItem {
+     this.role,
+     this.roomId,
+     this.images = 0,
++    this.fileNames = const [],
+     this.duration,
+     this.live = false,
+     this.whole,
+@@ -891,6 +921,7 @@ class DsBotItem {
+       role: asString(map['role']),
+       roomId: asString(map['roomId']),
+       images: asInt(map['images']) ?? 0,
++      fileNames: [for (final f in asListOrEmpty(map['fileRefs'])) ?asString(asMapOrEmpty(f)['name'])],
+       duration: asInt(map['duration']) == null ? null : Duration(milliseconds: asInt(map['duration'])!),
+       live: asBool(map['live']) ?? false,
+       whole: whole == null ? null : DsBotLongText(asInt(whole['length']) ?? 0, asMapOrEmpty(whole['file'])),
+@@ -918,6 +949,7 @@ class DsBotItem {
+   final String? role;
+   final String? roomId;
+   final int images;
++  final List<String> fileNames;
+   final Duration? duration;
+ 
+   /// Said in the round still running; replaced by the logged one later.
+@@ -1440,6 +1472,39 @@ class DsBotApi {
+   Future<void> send(String conversationId, String text) =>
+       call('send', {'sessionId': conversationId, 'text': text}, const Duration(seconds: 40));
+ 
++  /// Keep one request id for retries of an uncertain delivery. No automatic retries.
++  Future<void> sendAttachments({
++    required String botId,
++    required String text,
++    required String requestId,
++    required List<({String name, List<int> bytes, String? mediaType})> attachments,
++    required bool Function() current,
++  }) async {
++    if (attachments.isEmpty || requestId.isEmpty || botId.isEmpty) throw ArgumentError('Empty attachment request');
++    final images = <String>[];
++    final files = <String>[];
++    for (final a in attachments) {
++      if (!current()) throw StateError('Conversation changed');
++      final image = a.mediaType != null;
++      final result = await call(image ? 'stage-image' : 'stage-file', {
++        'name': a.name,
++        'mediaType': ?a.mediaType,
++        'data': base64Encode(a.bytes),
++      }, const Duration(seconds: 40));
++      final id = asString(asMapOrEmpty(result)['id']);
++      if (id == null || id.isEmpty) throw DshProtocolException('Missing DS Bot attachment receipt');
++      (image ? images : files).add(id);
++    }
++    if (!current()) throw StateError('Conversation changed');
++    await call('send', {
++      'sessionId': botId,
++      'requestId': requestId,
++      'text': text,
++      if (images.isNotEmpty) 'images': images,
++      if (files.isNotEmpty) 'files': files,
++    }, const Duration(seconds: 40));
++  }
++
+   /// Reads the Host's bounded preview, retaining its completeness metadata.
+   Future<DsBotFileText> readFileText(DsBotLongText long) async =>
+       DsBotFileText.fromJson(await call('file-text', {'file': long.file}));
+diff --git a/packages/dsh_client/test/dsbot_native_repair_test.dart b/packages/dsh_client/test/dsbot_native_repair_test.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d7a95ab499734579639edf965d767ee4e3dfd7c
+--- /dev/null
++++ b/packages/dsh_client/test/dsbot_native_repair_test.dart
+@@ -0,0 +1,93 @@
++import 'package:dsh_client/dsh_client.dart';
++import 'package:test/test.dart';
++
++class _Wire implements DsBotTransport {
++  final calls = <(String, Map<String, Object?>)>[];
++  bool badReceipt = false;
++  bool unknown = false;
++  @override
++  Future<Object?> call(String endpoint, Map<String, Object?> payload, {Duration? timeout}) async {
++    calls.add((endpoint, payload));
++    if (endpoint == 'send' && unknown) throw StateError('disconnected');
++    return badReceipt ? {} : {'id': 'ref${calls.length}'};
++  }
++
++  @override
++  Stream<DsBotSseEvent> openFeed() => const Stream.empty();
++  @override
++  Future<void> close() async {}
++}
++
++void main() {
++  const bot = DsBot(id: 'b', sessionId: 'new', name: 'Bot', parts: ['old']);
++  test('only own chat parts, excluding group sessions and tasks', () {
++    final live = DsBotLive.fromJson({
++      'work': {
++        'approvals': [
++          for (final id in ['new', 'old', 'other']) {'id': id, 'sessionId': id, 'botId': 'b', 'callId': 'c'},
++          {'id': 'wrong', 'sessionId': 'new', 'botId': 'z'},
++          {'id': 'group', 'sessionId': 'new', 'botId': 'b', 'roomId': 'r'},
++          {'id': 'task', 'sessionId': 'new', 'botId': 'b', 'taskId': 'a'},
++          {'id': 'old', 'sessionId': 'old', 'botId': 'b'},
++        ],
++      },
++    });
++    expect(live.chatApprovals(bot, {}).map((a) => a.id), ['new', 'old']);
++    expect(live.chatApprovals(bot, {('new', 'c')}).map((a) => a.id), ['old']);
++  });
++  test('model, applied model and reasoning must agree', () {
++    const ok = DsBot(id: 'b', name: 'Bot', model: 'p/a', appliedModel: 'p/a', effort: 'low', appliedEffort: 'low');
++    expect(ok.matchesModel('p/a', 'low'), isTrue);
++    expect(ok.matchesModel('p/a', 'high'), isFalse);
++    const mismatch = DsBot(id: 'b', name: 'Bot', model: 'p/a', appliedModel: 'p/b');
++    expect(mismatch.matchesModel('p/a', null), isFalse);
++  });
++  test('an old applied effort is not reported as saved', () {
++    final stale = DsBot.fromJson({'model': 'p/a', 'appliedModel': 'p/a', 'effort': 'high', 'appliedEffort': 'low'});
++    expect(stale.matchesModel('p/a', 'high'), isFalse);
++  });
++  test('file-only echo has a visible label', () {
++    expect(
++      DsBotItem.fromJson({
++        'kind': 'user',
++        'fileRefs': [
++          {'name': 'test.txt'},
++        ],
++      }).fileNames,
++      ['test.txt'],
++    );
++  });
++  final photo = (name: 'x.png', bytes: [1, 2, 3], mediaType: 'image/png');
++  final file = (name: 'a.txt', bytes: [4], mediaType: null);
++  late _Wire wire;
++  setUp(() => wire = _Wire());
++  Future<void> send({bool Function()? current}) => DsBotApi(
++    wire,
++  ).sendAttachments(botId: 'b', text: '', requestId: 'id1', attachments: [photo, file], current: current ?? () => true);
++  test('typed receipts travel in one send even without a caption', () async {
++    await send();
++    expect(wire.calls.map((c) => c.$1), ['stage-image', 'stage-file', 'send']);
++    expect(wire.calls.first.$2['data'], 'AQID');
++    expect(wire.calls.last.$2, {
++      'sessionId': 'b',
++      'requestId': 'id1',
++      'text': '',
++      'images': ['ref1'],
++      'files': ['ref2'],
++    });
++  });
++  test('a changed target cannot send after staging', () async {
++    await expectLater(send(current: () => wire.calls.length < 2), throwsStateError);
++    expect(wire.calls.length, 2);
++  });
++  test('bad receipt never sends a partial message', () async {
++    wire.badReceipt = true;
++    await expectLater(send(), throwsA(isA<DshProtocolException>()));
++    expect(wire.calls.length, 1);
++  });
++  test('unknown outcome never replays', () async {
++    wire.unknown = true;
++    await send().then((_) => fail('unexpected success'), onError: (Object error) => expect(error, isA<StateError>()));
++    expect(wire.calls.where((c) => c.$1 == 'send'), hasLength(1));
++  });
++}
