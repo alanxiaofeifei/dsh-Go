@@ -1,0 +1,301 @@
+diff --git a/app/lib/l10n/app_en.arb b/app/lib/l10n/app_en.arb
+index de5d1e945e908e636ad9e1d25721a4c84faf0f5c..795ba7928358227e13ab48b9313a27384644954d 100644
+--- a/app/lib/l10n/app_en.arb
++++ b/app/lib/l10n/app_en.arb
+@@ -632,6 +632,14 @@
+   "remoteBackgroundAudioHint": "Plays silent audio in the background (may use more battery). The system may still pause the connection.",
+   "remoteBackgroundLocationHint": "Uses coarse background location only (never saved or sent). May use more battery.",
+   "remoteBackgroundLocationPermission": "Grant background location access first.",
++  "botsSwitchChat": "Switch Bot chat",
++  "botsModelMismatch": "Model and reasoning level not confirmed. Check Bot details.",
++  "botsAppliedModel": "Applied model",
++  "botsUploadLimit": "Up to 16 MB per attachment and 48 MB per message.",
++  "botsAttachmentUnconfirmed": "Delivery is unconfirmed. Check the chat before sending again.",
++  "botsAttachmentUnsupported": "This host does not support this attachment type.",
++  "botsPickFailed": "Could not read the selected attachment.",
++  "botsApprovalDetails": "Review approval details",
+   "botsFolderGone": "This folder is gone",
+   "botsFolderReadFailed": "Couldn’t read this folder",
+   "botsFolderOpenFailed": "Couldn’t open this folder",
+diff --git a/app/lib/l10n/app_zh.arb b/app/lib/l10n/app_zh.arb
+index 1d7401764b4aee5bcb304b47eb66f75c8884923d..2005b6f4e341231f6cadc1d9c974858afa31985a 100644
+--- a/app/lib/l10n/app_zh.arb
++++ b/app/lib/l10n/app_zh.arb
+@@ -1131,6 +1131,14 @@
+   "remoteBackgroundAudioHint": "切后台时播静音保活，略增耗电；系统仍可能暂停连接。",
+   "remoteBackgroundLocationHint": "仅用粗略定位保活，需后台授权，略增耗电；不存也不发坐标。",
+   "remoteBackgroundLocationPermission": "请先给后台位置权限再开启。",
++  "botsSwitchChat": "切换 Bot 对话",
++  "botsModelMismatch": "未确认模型和推理档位已生效，请核对 Bot 详情。",
++  "botsAppliedModel": "已应用的模型",
++  "botsUploadLimit": "每个附件最多 16 MB，一条消息附件合计最多 48 MB。",
++  "botsAttachmentUnconfirmed": "附件消息未确认，请先查看对话，避免重复发送。",
++  "botsAttachmentUnsupported": "当前主机不支持此类附件。",
++  "botsPickFailed": "无法读取所选附件。",
++  "botsApprovalDetails": "查看审批详情",
+   "botsFolderGone": "这个文件夹已经不在了",
+   "botsFolderReadFailed": "没能读取这个文件夹",
+   "botsFolderOpenFailed": "打不开这个文件夹",
+diff --git a/app/lib/l10n/parts/bots_en.arb b/app/lib/l10n/parts/bots_en.arb
+index da5144323e2be57f7dd2976fce27d738f53ee61b..704a8601716ab3e3d298f1d470e103db812314f2 100644
+--- a/app/lib/l10n/parts/bots_en.arb
++++ b/app/lib/l10n/parts/bots_en.arb
+@@ -1,4 +1,12 @@
+ {
++  "botsSwitchChat": "Switch Bot chat",
++  "botsModelMismatch": "Model and reasoning level not confirmed. Check Bot details.",
++  "botsAppliedModel": "Applied model",
++  "botsUploadLimit": "Up to 16 MB per attachment and 48 MB per message.",
++  "botsAttachmentUnconfirmed": "Delivery is unconfirmed. Check the chat before sending again.",
++  "botsAttachmentUnsupported": "This host does not support this attachment type.",
++  "botsPickFailed": "Could not read the selected attachment.",
++  "botsApprovalDetails": "Review approval details",
+   "botsFolderGone": "This folder is gone",
+   "botsFolderReadFailed": "Couldn’t read this folder",
+   "botsFolderOpenFailed": "Couldn’t open this folder",
+diff --git a/app/lib/l10n/parts/bots_zh.arb b/app/lib/l10n/parts/bots_zh.arb
+index a4e5ea95bc51f02c8094bf1b1facc49462288544..36b84e9067c960334140832a5d84a5bdebbcd5ea 100644
+--- a/app/lib/l10n/parts/bots_zh.arb
++++ b/app/lib/l10n/parts/bots_zh.arb
+@@ -1,4 +1,12 @@
+ {
++  "botsSwitchChat": "切换 Bot 对话",
++  "botsModelMismatch": "未确认模型和推理档位已生效，请核对 Bot 详情。",
++  "botsAppliedModel": "已应用的模型",
++  "botsUploadLimit": "每个附件最多 16 MB，一条消息附件合计最多 48 MB。",
++  "botsAttachmentUnconfirmed": "附件消息未确认，请先查看对话，避免重复发送。",
++  "botsAttachmentUnsupported": "当前主机不支持此类附件。",
++  "botsPickFailed": "无法读取所选附件。",
++  "botsApprovalDetails": "查看审批详情",
+   "botsFolderGone": "这个文件夹已经不在了",
+   "botsFolderReadFailed": "没能读取这个文件夹",
+   "botsFolderOpenFailed": "打不开这个文件夹",
+diff --git a/app/lib/state/bots_state.dart b/app/lib/state/bots_state.dart
+index 27cd9acaf43399579f40727d7503f12596fcfbde..65bffecaa745d1d3f82d330039f651029da73b12 100644
+--- a/app/lib/state/bots_state.dart
++++ b/app/lib/state/bots_state.dart
+@@ -344,6 +344,7 @@ class DsBotController extends Notifier<DsBotStatus> {
+         _scheduleState();
+       case DsBotFeedNotice(:final notice):
+         _acceptNotice(notice, caughtUp: false);
++        if (notice.kind == DsBotNoticeKind.approval) _scheduleState(delay: Duration.zero);
+       case DsBotFeedLost(:final error):
+         if (error is DshHttpException && error.statusCode == 404) {
+           // A missing mobile feed is a capability failure, not a transient drop.
+diff --git a/app/lib/ui/bots/bot_attachment_composer.dart b/app/lib/ui/bots/bot_attachment_composer.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0cf86f0114e9d330b04e5eb6f27c1eb63c404d9
+--- /dev/null
++++ b/app/lib/ui/bots/bot_attachment_composer.dart
+@@ -0,0 +1,211 @@
++import 'dart:convert';
++import 'dart:math';
++
++import 'package:dsh_client/dsh_client.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../../l10n/l10n.dart';
++import '../../state/attachments.dart';
++import '../../state/bots_state.dart';
++import '../../state/settings_state.dart';
++import '../chat/composer.dart';
++import '../chat/widgets/attachments.dart';
++import '../chat/widgets/quote_chip.dart';
++import '../theme/app_icons.dart';
++import 'bot_draft_send.dart';
++
++enum _Pick { photos, camera, files }
++
++/// The parent keys this draft by host, connection, boot, Bot and chat part.
++class BotAttachmentComposer extends ConsumerStatefulWidget {
++  const BotAttachmentComposer({
++    super.key,
++    required this.bot,
++    required this.input,
++    required this.focus,
++    required this.running,
++    required this.onStop,
++    required this.isCurrent,
++    this.quote,
++  });
++  final DsBot bot;
++  final TextEditingController input;
++  final FocusNode focus;
++  final bool running;
++  final VoidCallback onStop;
++  final bool Function() isCurrent;
++  final Widget? quote;
++
++  @override
++  ConsumerState<BotAttachmentComposer> createState() => _BotAttachmentComposerState();
++}
++
++class _BotAttachmentComposerState extends ConsumerState<BotAttachmentComposer> {
++  List<DraftAttachment> _items = const [];
++  bool _busy = false;
++  String? _request;
++  String? _caption;
++  bool get _current => mounted && widget.isCurrent();
++
++  void _show(String message) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
++
++  void _replace(List<DraftAttachment> items) => setState(() {
++    _items = items;
++    _request = null;
++    _caption = null;
++  });
++
++  Future<void> _pick() async {
++    if (_busy || !_current) return;
++    final status = ref.read(dsBotProvider);
++    final images = status.supports('send-images');
++    final files = status.supports('send-files') && status.supports('stage-file');
++    final picker = ref.read(attachmentPickerProvider);
++    final l10n = context.l10n;
++    final left = maxAttachments - _items.length;
++    if (left == 0) {
++      _show(l10n.chatAttachmentLimit(maxAttachments));
++      return;
++    }
++    setState(() => _busy = true);
++    try {
++      final choice = await showModalBottomSheet<_Pick>(
++        context: context,
++        builder: (sheet) => SafeArea(
++          child: Column(
++            mainAxisSize: MainAxisSize.min,
++            children: [
++              if (images)
++                ListTile(
++                  leading: const Icon(AppIcons.gallery),
++                  title: Text(l10n.chatGallery),
++                  onTap: () => Navigator.pop(sheet, _Pick.photos),
++                ),
++              if (images)
++                ListTile(
++                  leading: const Icon(AppIcons.camera),
++                  title: Text(l10n.chatTakePhoto),
++                  onTap: () => Navigator.pop(sheet, _Pick.camera),
++                ),
++              if (files)
++                ListTile(
++                  leading: const Icon(AppIcons.file),
++                  title: Text(l10n.chatFile),
++                  onTap: () => Navigator.pop(sheet, _Pick.files),
++                ),
++            ],
++          ),
++        ),
++      );
++      if (choice == null || !_current) return;
++      final picks = switch (choice) {
++        _Pick.photos => PickedAttachments(await picker.pickImages(limit: max(2, left))),
++        _Pick.camera => PickedAttachments([?await picker.takePhoto()]),
++        _Pick.files => await picker.pickFiles(limit: left, heldBytes: totalAttachmentBytes(_items)),
++      };
++      if (!_current) return;
++      final next = [..._items];
++      var problem = picks.problem;
++      for (final a in picks.attachments) {
++        if (next.length >= maxAttachments) {
++          problem ??= l10n.chatAttachmentLimit(maxAttachments);
++          break;
++        }
++        final issue = attachmentProblem(a) ?? ((a.isImage ? !images : !files) ? l10n.botsAttachmentUnsupported : null);
++        if (issue != null) {
++          problem ??= issue;
++          continue;
++        }
++        // DS Bot stages at most 16 MiB each, 64 MiB total including base64 expansion.
++        if (a.size > 16 * 1024 * 1024 || totalAttachmentBytes(next) + a.size > 48 * 1024 * 1024) {
++          problem ??= l10n.botsUploadLimit;
++          continue;
++        }
++        next.add(a);
++      }
++      if (next.length != _items.length) _replace(next);
++      if (problem != null) _show(problem);
++    } catch (_) {
++      if (_current) _show(l10n.botsPickFailed);
++    } finally {
++      if (mounted) setState(() => _busy = false);
++    }
++  }
++
++  Future<void> _send() async {
++    if (_busy || !_current) return;
++    final api = ref.read(dsBotProvider.notifier).api;
++    if (api == null) return;
++    final id = widget.bot.id;
++    final batch = _items;
++    final l10n = context.l10n;
++    setState(() => _busy = true);
++    try {
++      await sendBotDraft(
++        context,
++        ref,
++        widget.input,
++        botId: id,
++        hasAttachments: batch.isNotEmpty,
++        send: (text) async {
++          if (!_current) return false;
++          if (batch.isEmpty) return ref.read(botChatProvider(id).notifier).send(text);
++          if (_caption != text || _request == null) {
++            _caption = text;
++            final rng = Random.secure();
++            _request = 'go-${base64Url.encode(List.generate(18, (_) => rng.nextInt(256)))}';
++          }
++          try {
++            await api.sendAttachments(
++              botId: id,
++              text: text,
++              requestId: _request!,
++              attachments: [for (final a in batch) (name: a.name, bytes: a.bytes, mediaType: a.mediaType)],
++              current: () => _current && identical(api, ref.read(dsBotProvider.notifier).api),
++            );
++          } catch (error) {
++            if (_current) _show('${l10n.botsAttachmentUnconfirmed} ${describeDsBotError(error)}');
++            return false;
++          }
++          if (_current) {
++            _replace(const []);
++            await ref.read(botChatProvider(id).notifier).reload();
++          }
++          return true;
++        },
++      );
++    } finally {
++      if (mounted) setState(() => _busy = false);
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final status = ref.watch(dsBotProvider);
++    final canPick = status.supports('send-images') || (status.supports('send-files') && status.supports('stage-file'));
++    return Composer(
++      hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
++      controller: widget.input,
++      focusNode: widget.focus,
++      connected: !_busy && _current,
++      running: widget.running,
++      onSend: _send,
++      onStop: widget.onStop,
++      placeholder: context.l10n.botsComposerHint(widget.bot.name),
++      leading: !canPick ? null : AttachButton(onPressed: _busy || !_current ? null : _pick),
++      hasAttachments: _items.isNotEmpty,
++      tray: ComposerTrayStack.maybe(
++        quote: widget.quote,
++        attachments: _items.isEmpty
++            ? null
++            : ComposerTray(
++                items: _items,
++                onRemove: (a) {
++                  if (!_busy && _current) _replace([..._items]..remove(a));
++                },
++              ),
++      ),
++    );
++  }
++}
